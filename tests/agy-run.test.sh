@@ -483,13 +483,16 @@ test_config_stores_alias_not_resolved_name() {
 test_defaults_are_applied_to_ask() {
   run_wrapper config set model flash mode plan effort high sandbox on print-timeout 5m
   run_kept ask hello
-  called_with --model "Gemini 3.8 Flash (High)" --mode plan --effort high --sandbox --print-timeout 5m -p hello
+  called_with --model "Gemini 3.8 Flash (High)" --mode plan --sandbox --print-timeout 5m -p hello || return 1
+  run_wrapper config set model "Gemini 3.1 Pro (High)" mode plan effort high
+  run_kept ask hello
+  called_with --model "Gemini 3.1 Pro (High)" --mode plan -p hello
 }
 
 test_explicit_model_beats_default() {
   run_wrapper config set model flash effort low
   run_kept ask --model opus hello
-  called_with --model "Claude Opus 4.6 (Thinking)" --effort low -p hello
+  called_with --model "Claude Opus 4.6 (Thinking)" -p hello
 }
 
 test_native_flags_beat_defaults() {
@@ -508,6 +511,60 @@ test_sandbox_off_passes_nothing() {
   run_wrapper config set sandbox off
   run_kept ask hello
   called_with -p hello
+}
+
+# agy rejects --effort with a tiered model id unless they agree, so an
+# effort switches a tiered default model to its sibling at that tier.
+test_default_effort_picks_model_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model neon effort medium
+  exited 0 && stdout_has "Gemini Neon (Medium)  (tier from effort medium)" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello
+  called_with --model gemini-4-neon-medium -p hello
+}
+
+test_native_effort_picks_default_model_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model opus effort medium
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello --effort low
+  called_with --model claude-opus-5-5-low -p hello --effort low || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello --effort=HIGH
+  called_with --model claude-opus-5-5-high -p hello --effort=HIGH
+}
+
+test_effort_without_default_model_is_passed() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set effort high
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello
+  called_with --effort high -p hello
+}
+
+test_effort_with_untiered_default_model_is_passed() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model gemini-pro-orchestrator effort high
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello
+  called_with --model gemini-pro-orchestrator --effort high -p hello
+}
+
+test_explicit_model_keeps_its_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model neon effort low
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask --model neon-xhigh hello
+  called_with --model gemini-4-neon-xhigh -p hello || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello --model x --effort high
+  called_with -p hello --model x --effort high
+}
+
+test_config_rejects_missing_effort_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model carbon effort xhigh
+  exited 64 && stderr_has "no 'xhigh' tier" && stderr_has "medium, low" \
+    && [ ! -e "$WORK/plugin-config" ] || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model carbon
+  MODELS_FILE="$MODELS_CODENAMES" run_kept config set effort max
+  exited 64 && stderr_has "Gemini Carbon" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept config get effort
+  exited 1
+}
+
+test_missing_tier_at_call_time_fails_clearly() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model carbon
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello --effort xhigh
+  exited 64 && not_called && stderr_has "no 'xhigh' tier"
 }
 
 test_unset_and_reset() {

@@ -322,6 +322,14 @@ model_value_error() {
 # Prints the value for `agy --model`: the id when `agy models` lists one,
 # otherwise the display name.
 resolve_model() {
+  local line
+  line="$(resolve_model_line "$@")" || exit $?
+  _model_arg "$line"
+}
+
+# Like resolve_model, but prints the whole "id<TAB>name" line (with an empty
+# id when the listing could not be read and $2 is passed unchecked).
+resolve_model_line() {
   local path="$1" input="$2"
   local lc; lc="$(printf '%s' "$input" | tr '[:upper:]' '[:lower:]')"
   local row=""; row="$(_any_alias_row "$lc" || true)"
@@ -333,7 +341,7 @@ resolve_model() {
       exit 1
     fi
     echo "[wrapper] note: could not list models; passing '$input' to agy unchecked" >&2
-    printf '%s' "$input"
+    printf '%s%s' "$TAB" "$input"
     return 0
   fi
   local match pattern prefer description
@@ -346,11 +354,59 @@ resolve_model() {
     echo "error: unknown model '$input' (not an alias and not listed by \`agy models\`)" >&2
   fi
   if [ -n "$match" ]; then
-    _model_arg "$match"
+    printf '%s' "$match"
     return 0
   fi
   print_model_table 2 "$models"
   exit 64
+}
+
+# Effort tiers agy puts in model names, e.g. "Gemini Neon (Medium)" with id
+# gemini-4-neon-medium. agy rejects --effort with a tiered model unless the
+# two agree, so an effort picks the model's sibling at that tier instead.
+EFFORT_TIER_RE='none|minimal|low|medium|high|xhigh|max'
+
+# Prints the tier of model line $1, lowercased; prints nothing if untiered.
+_model_tier() {
+  _model_name "$1" | tr '[:upper:]' '[:lower:]' \
+    | sed -nE "s/.* [(]($EFFORT_TIER_RE)[)]$/\1/p"
+}
+
+# Prints the tiers offered for the model of line $1 in listing $2.
+_model_tiers() {
+  local base
+  base="$(_model_name "$1" | tr '[:upper:]' '[:lower:]' | sed -E "s/ [(]($EFFORT_TIER_RE)[)]$//")"
+  printf '%s\n' "$2" | BASE="$base" RE="$EFFORT_TIER_RE" awk -F '\t' '
+    NF >= 2 {
+      name = tolower($2)
+      if (index(name, ENVIRON["BASE"] " (") != 1) next
+      tier = substr(name, length(ENVIRON["BASE"]) + 3)
+      sub(/[)]$/, "", tier)
+      if (tier ~ "^(" ENVIRON["RE"] ")$") out = out (out == "" ? "" : ", ") tier
+    }
+    END { print out }'
+}
+
+# Prints the line of listing $2 for the model of line $1 at tier $3.
+_tier_sibling() {
+  local base
+  base="$(_model_name "$1" | tr '[:upper:]' '[:lower:]' | sed -E "s/ [(]($EFFORT_TIER_RE)[)]$//")"
+  printf '%s\n' "$2" | WANT="$base ($3)" awk -F '\t' '
+    NF >= 2 && tolower($2) == ENVIRON["WANT"] { print; exit }'
+}
+
+# Applies effort $3 to tiered model line $1 using listing $2: prints the
+# sibling line at that tier (or $1 itself when untiered or already there).
+# Returns 1, printing nothing, when the model has no such tier.
+_apply_effort_tier() {
+  local line="$1" models="$2" effort="$3" tier sibling
+  tier="$(_model_tier "$line")"
+  if [ -z "$effort" ] || [ -z "$tier" ] || [ "$tier" = "$effort" ]; then
+    printf '%s' "$line"; return 0
+  fi
+  sibling="$(_tier_sibling "$line" "$models" "$effort")"
+  [ -n "$sibling" ] || return 1
+  printf '%s' "$sibling"
 }
 
 # Recovers settings.json left patched by a killed 0.4.x run, which swapped
@@ -466,6 +522,34 @@ _config_write() {
   mv "$tmp" "$AGY_PLUGIN_CONFIG_FILE"
 }
 
+# Value of key $1 after applying the pending `key=value` lines in $2.
+_pending_value() {
+  local key="$1" line value=""
+  while IFS= read -r line; do
+    case "$line" in "$key="*) value="${line#"$key="}" ;; esac
+  done <<<"$2"
+  [ -n "$value" ] || value="$(config_get "$key" || true)"
+  printf '%s' "$value"
+}
+
+# Refuses (exit 64) a model and effort that cannot go together, e.g. a
+# tiered model with no tier for that effort. $1 = pending updates.
+_check_model_effort() {
+  local model effort path models line
+  model="$(_pending_value model "$1")"
+  effort="$(_pending_value effort "$1")"
+  [ -n "$model" ] && [ -n "$effort" ] || return 0
+  path="$(find_agy)" || return 0
+  models="$(list_models "$path" || true)"
+  [ -n "$models" ] || return 0
+  line="$( (resolve_model_line "$path" "$model") 2>/dev/null)" || return 0
+  if ! _apply_effort_tier "$line" "$models" "$effort" >/dev/null; then
+    echo "error: $(_model_name "$line") has no '$effort' tier (available: $(_model_tiers "$line" "$models"))." >&2
+    echo "       pick another effort, or another model with \`--model\`." >&2
+    exit 64
+  fi
+}
+
 config_show() {
   local key value path="" models="" match lc row pattern prefer description
   echo "agy plugin defaults ($AGY_PLUGIN_CONFIG_FILE)"
@@ -482,7 +566,12 @@ config_show() {
             IFS=';' read -r pattern prefer description <<<"$row"
             match="$(_newest_match "$models" "$pattern" "$prefer")"
           fi
-          if [ -n "$match" ]; then
+          local effort effective
+          effort="$(config_get effort || true)"
+          if [ -n "$match" ] && effective="$(_apply_effort_tier "$match" "$models" "$effort")" \
+              && [ "$effective" != "$match" ]; then
+            value="$value  -> $(_model_name "$effective")  (tier from effort $effort)"
+          elif [ -n "$match" ]; then
             value="$value  -> $(_model_name "$match")"
           else
             value="$value  -> (not available on this account)"
@@ -529,6 +618,7 @@ cmd_config() {
         [ "$rc" -eq 0 ] || exit "$rc"
         updates="${updates}${key}=${norm}"$'\n'
       done
+      _check_model_effort "$updates"
       _config_write "$updates" ""
       config_show ;;
     unset)
@@ -552,6 +642,20 @@ cmd_config() {
   esac
 }
 
+# Prints the value of flag $1 in args $2.. (`--flag v` or `--flag=v`).
+_arg_value() {
+  local flag="$1"; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      "$flag=")  return 0 ;;
+      "$flag="*) printf '%s' "${1#"$flag="}"; return 0 ;;
+      "$flag")   [ $# -ge 2 ] && printf '%s' "$2"; return 0 ;;
+    esac
+    shift
+  done
+  return 0
+}
+
 # True when the agy-native args $2.. already carry flag $1.
 _args_have_flag() {
   local flag="$1" a; shift
@@ -567,24 +671,44 @@ _args_have_flag() {
 # keep agy from saving the file), $3.. = the call's agy-native args.
 DEFAULT_FLAGS=()
 build_default_flags() {
-  local path="$1" with_mode="$2" value model rc
+  local path="$1" with_mode="$2" value line rc effort_native effort_default effort
+  local effort_in_model=0
   shift 2
   DEFAULT_FLAGS=()
+  effort_native="$(_arg_value --effort "$@" | tr '[:upper:]' '[:lower:]')"
+  effort_default="$(config_get effort || true)"
   if value="$(config_get model)" && ! _args_have_flag --model "$@"; then
     require_model_support "$path"
-    rc=0; model="$(resolve_model "$path" "$value")" || rc=$?
+    rc=0; line="$(resolve_model_line "$path" "$value")" || rc=$?
     if [ "$rc" -ne 0 ]; then
       echo "error: the default model '$value' from $AGY_PLUGIN_CONFIG_FILE could not be used." >&2
       echo "       pick another with \`/agy:setup --model <alias>\`, or pass --model for this call." >&2
       exit "$rc"
     fi
-    DEFAULT_FLAGS+=(--model "$model")
+    # A tiered model ("Gemini Neon (High)") carries its own effort: agy
+    # rejects a different --effort. Switch to the tier the effort asks for.
+    effort="${effort_native:-$effort_default}"
+    if [ -n "$effort" ] && [ -n "$(_model_tier "$line")" ]; then
+      local models sibling
+      models="$(list_models "$path" || true)"
+      if ! sibling="$(_apply_effort_tier "$line" "$models" "$effort")"; then
+        echo "error: $(_model_name "$line") (default model '$value') has no '$effort' tier (available: $(_model_tiers "$line" "$models"))." >&2
+        echo "       change it with \`/agy:setup --effort <tier>\` or \`/agy:setup --model <alias>\`." >&2
+        exit 64
+      fi
+      line="$sibling"
+      effort_in_model=1
+    fi
+    DEFAULT_FLAGS+=(--model "$(_model_arg "$line")")
   fi
   if [ "$with_mode" = mode ] && value="$(config_get mode)" && ! _args_have_flag --mode "$@"; then
     DEFAULT_FLAGS+=(--mode "$value")
   fi
-  if value="$(config_get effort)" && ! _args_have_flag --effort "$@"; then
-    DEFAULT_FLAGS+=(--effort "$value")
+  # The default effort is skipped when the model's tier carries it, and when
+  # the call names its own model (that model's tier is the user's choice).
+  if [ -n "$effort_default" ] && [ "$effort_in_model" -eq 0 ] \
+      && ! _args_have_flag --effort "$@" && ! _args_have_flag --model "$@"; then
+    DEFAULT_FLAGS+=(--effort "$effort_default")
   fi
   if [ "$(config_get sandbox || true)" = on ] && ! _args_have_flag --sandbox "$@"; then
     DEFAULT_FLAGS+=(--sandbox)
@@ -804,7 +928,9 @@ Defaults (set with /agy:setup)
   Stored in the plugin's own file; agy's own settings are left alone. Every call
   uses them unless it passes its own flag (--model before the prompt, or
   agy-native --mode/--effort/--sandbox/--print-timeout after it). A default
-  model alias is resolved at call time like --model. /agy:image does not
+  model alias is resolved at call time like --model. When that model has
+  effort tiers ("Gemini Neon (High)"), the effort picks the tier instead of
+  being passed as --effort, which agy would reject. /agy:image does not
   apply the default mode.
 HELP
   config_show
