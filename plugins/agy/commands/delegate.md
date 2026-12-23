@@ -18,7 +18,8 @@ $ARGUMENTS
 - If the request contains `--model <alias>`, forward it to the subagent so
   it can be appended to the wrapper call as `--model <alias>` (placed
   **before** the prompt argument). Strip it from the task text.
-- If no model is given, `agy` uses the default model selected in its TUI.
+- If no model is given, the wrapper uses the default set with `/agy:setup`,
+  or else the model selected in agy's TUI.
 
 Aliases for `<alias>`: `flash-low`, `flash-medium`, `flash`, `pro-low`,
 `pro`, `sonnet`, `opus`, `gpt-oss`. Each alias resolves at call time to the

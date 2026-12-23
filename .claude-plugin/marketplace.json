@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "agy",
-      "description": "Use the Google Antigravity CLI (`agy`) from Claude Code — slash commands /agy:setup, /agy:ask, /agy:delegate, /agy:research, /agy:review, /agy:image, /agy:help. Supports per-call model selection via --model.",
+      "description": "Use the Google Antigravity CLI (`agy`) from Claude Code — slash commands /agy:setup, /agy:ask, /agy:delegate, /agy:research, /agy:review, /agy:image, /agy:help. Supports per-call model selection via --model and default model, mode, effort, sandbox and timeout via /agy:setup.",
       "version": "0.5.0",
       "author": {
         "name": "simplybychris",

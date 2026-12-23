@@ -24,6 +24,9 @@ The wrapper:
   alias against `agy models` and runs `agy --model <id> -p "<prompt>"`
   (the display name instead of the id when the list has no ids).
   The user's default model in agy's settings is not touched.
+- Applies the plugin defaults stored with `/agy:setup` (`model`, `mode`,
+  `effort`, `sandbox`, `print-timeout`) as agy flags, except where the
+  call passes its own `--model` or the matching agy-native flag.
 - Forwards any extra arguments **after** the prompt straight to `agy` — so
   `… ask "<prompt>" --sandbox` becomes `agy -p "<prompt>" --sandbox`.
 

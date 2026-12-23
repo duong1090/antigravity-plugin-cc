@@ -38,6 +38,10 @@ newest matching model listed by `agy models`. Any model name or id from that
 list (e.g. `"Gemini 3.8 Flash (High)"`) is also accepted. Run `/agy:help` for
 the current table.
 
+Without `--model`, the wrapper applies the defaults stored with
+`/agy:setup` (model, mode, effort, sandbox, timeout); do not add them
+yourself.
+
 Notes:
 
 - If the wrapper reports `agy is not installed` or `not authenticated`, stop

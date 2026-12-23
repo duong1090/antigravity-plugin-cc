@@ -39,9 +39,9 @@ Then invoke the `agy:runner` subagent with that prompt as
   background unless the user explicitly asked for foreground.
 - If the request contains `--model <alias>`, forward it to the subagent so
   it can be appended to the wrapper call as `--model <alias>` (placed
-  **before** the prompt argument). If no model is given, leave the choice to
-  whatever the TUI is currently set to (a reasoning-strong model like
-  `pro` or `opus` works well for research).
+  **before** the prompt argument). If no model is given, the wrapper uses
+  the default set with `/agy:setup`, or else whatever the TUI is set to (a
+  reasoning-strong model like `pro` or `opus` works well for research).
 
 Aliases: `flash-low`, `flash-medium`, `flash`, `pro-low`, `pro`, `sonnet`,
 `opus`, `gpt-oss`. Each alias resolves at call time to the newest matching

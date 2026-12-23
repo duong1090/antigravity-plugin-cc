@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # agy-run.sh — Claude Code wrapper around Google Antigravity CLI (`agy`).
-# Subcommands: check | ask | review | image | help.
+# Subcommands: check | ask | review | image | config | help.
 # `--model` (on ask) resolves an alias against `agy models` and passes the
 # result to agy's own --model flag for that call only.
+# `config` stores plugin-wide defaults (model, mode, effort, sandbox,
+# print-timeout) that every call uses unless it passes its own flag. They
+# live in the plugin's own file; agy's settings.json is never written.
 
 set -euo pipefail
 
@@ -10,6 +13,7 @@ AGY_SETTINGS_FILE="${HOME}/.gemini/antigravity-cli/settings.json"
 AGY_SETTINGS_LOCKDIR="${HOME}/.gemini/antigravity-cli/.agy-plugin.lock"
 AGY_SETTINGS_BACKUP="${HOME}/.gemini/antigravity-cli/settings.json.agy-plugin.bak"
 AGY_SETTINGS_SENTINEL="${HOME}/.gemini/antigravity-cli/.agy-plugin.patched"
+AGY_PLUGIN_CONFIG_FILE="${AGY_PLUGIN_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/agy-plugin-cc/config}"
 
 find_agy() {
   if command -v agy >/dev/null 2>&1; then
@@ -297,6 +301,230 @@ restore_orphaned_backup() {
   rm -rf "$AGY_SETTINGS_LOCKDIR"
 }
 
+# ---------------------------------------------------------------------------
+# Plugin defaults (`config`), set by /agy:setup.
+# File format: one `key=value` per line; unknown keys and comments are kept
+# out by the writer and ignored by the reader.
+
+CONFIG_KEYS="model mode effort sandbox print-timeout"
+AGY_MODES="accept-edits auto plan"
+AGY_EFFORTS="none low medium high xhigh max"
+
+_in_list() {
+  case " $2 " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# Prints the stored value of key $1; returns 1 when unset.
+config_get() {
+  local key="$1" line value=""
+  [ -f "$AGY_PLUGIN_CONFIG_FILE" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in "$key="*) value="${line#"$key="}" ;; esac
+  done <"$AGY_PLUGIN_CONFIG_FILE"
+  [ -n "$value" ] || return 1
+  printf '%s' "$value"
+}
+
+# Validates value $2 for key $1 and prints its normalized form.
+config_normalize() {
+  local key="$1" value="$2" lc
+  lc="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
+  case "$value" in *$'\n'*|*$'\r'*)
+    echo "error: $key must be a single line" >&2; return 64 ;;
+  esac
+  case "$key" in
+    model)
+      if [ -z "$value" ]; then
+        echo "error: model requires a non-empty value (e.g. pro)" >&2; return 64
+      fi
+      local path
+      if path="$(find_agy)"; then
+        # Validate now so a typo fails at setup, not on the next call. The
+        # stored value stays as typed, so an alias keeps tracking the newest
+        # version.
+        ( resolve_model "$path" "$value" >/dev/null ) || return $?
+      fi
+      printf '%s' "$value" ;;
+    mode)
+      if ! _in_list "$lc" "$AGY_MODES"; then
+        echo "error: mode must be one of: $AGY_MODES (got '$value')" >&2; return 64
+      fi
+      printf '%s' "$lc" ;;
+    effort)
+      if ! _in_list "$lc" "$AGY_EFFORTS"; then
+        echo "error: effort must be one of: $AGY_EFFORTS (got '$value')" >&2; return 64
+      fi
+      printf '%s' "$lc" ;;
+    sandbox)
+      case "$lc" in
+        on|true|yes|1)   printf 'on' ;;
+        off|false|no|0)  printf 'off' ;;
+        *) echo "error: sandbox must be on or off (got '$value')" >&2; return 64 ;;
+      esac ;;
+    print-timeout)
+      if ! printf '%s' "$lc" | grep -Eq '^(0|([0-9]+([.][0-9]+)?(ns|us|ms|s|m|h))+)$'; then
+        echo "error: print-timeout must be a duration like 90s, 10m or 1h30m, or 0 for none (got '$value')" >&2
+        return 64
+      fi
+      printf '%s' "$lc" ;;
+    *)
+      echo "error: unknown setting '$key' (known: $CONFIG_KEYS)" >&2
+      return 64 ;;
+  esac
+}
+
+# Rewrites the config file. $1 = newline-separated `key=value` lines that
+# replace or add entries, $2 = space-separated keys to drop.
+_config_write() {
+  local updates="$1" drops="$2" dir tmp key line value
+  dir="$(dirname "$AGY_PLUGIN_CONFIG_FILE")"
+  mkdir -p "$dir"
+  tmp="$(mktemp "$dir/.config.XXXXXX")"
+  {
+    echo "# Defaults for the agy Claude Code plugin. Edit with /agy:setup."
+    for key in $CONFIG_KEYS; do
+      _in_list "$key" "$drops" && continue
+      value=""
+      while IFS= read -r line; do
+        case "$line" in "$key="*) value="${line#"$key="}" ;; esac
+      done <<<"$updates"
+      [ -n "$value" ] || value="$(config_get "$key" || true)"
+      [ -z "$value" ] || printf '%s=%s\n' "$key" "$value"
+    done
+  } >"$tmp"
+  mv "$tmp" "$AGY_PLUGIN_CONFIG_FILE"
+}
+
+config_show() {
+  local key value path="" models="" match lc row pattern prefer description
+  echo "agy plugin defaults ($AGY_PLUGIN_CONFIG_FILE)"
+  for key in $CONFIG_KEYS; do
+    if value="$(config_get "$key")"; then
+      if [ "$key" = model ]; then
+        if [ -z "$path" ] && path="$(find_agy)"; then
+          models="$(list_models "$path" || true)"
+        fi
+        if [ -n "$models" ]; then
+          match="$(_exact_match "$models" "$value")"
+          lc="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$match" ] && row="$(_alias_row "$lc")"; then
+            IFS='|' read -r pattern prefer description <<<"$row"
+            match="$(_newest_match "$models" "$pattern" "$prefer")"
+          fi
+          if [ -n "$match" ]; then
+            value="$value  -> $(_model_name "$match")"
+          else
+            value="$value  -> (not available on this account)"
+          fi
+        fi
+      fi
+      printf '  %-14s %s\n' "$key" "$value"
+    else
+      printf '  %-14s %s\n' "$key" "(agy default)"
+    fi
+  done
+}
+
+cmd_config() {
+  local action="${1:-show}"
+  shift || true
+  case "$action" in
+    show|list)
+      config_show ;;
+    path)
+      printf '%s\n' "$AGY_PLUGIN_CONFIG_FILE" ;;
+    models)
+      local path models=""
+      if path="$(find_agy)"; then
+        models="$(list_models "$path" || true)"
+      fi
+      print_model_table 1 "$models" ;;
+    get)
+      local key="${1:-}"
+      if ! _in_list "$key" "$CONFIG_KEYS"; then
+        echo "error: unknown setting '$key' (known: $CONFIG_KEYS)" >&2; exit 64
+      fi
+      config_get "$key" && echo || exit 1 ;;
+    set)
+      if [ $# -eq 0 ] || [ $(( $# % 2 )) -ne 0 ]; then
+        echo "error: config set takes <key> <value> pairs (keys: $CONFIG_KEYS)" >&2
+        exit 64
+      fi
+      # Validate every pair before writing any, so a bad value changes nothing.
+      local updates="" key value norm rc
+      while [ $# -gt 0 ]; do
+        key="$1"; value="$2"; shift 2
+        rc=0; norm="$(config_normalize "$key" "$value")" || rc=$?
+        [ "$rc" -eq 0 ] || exit "$rc"
+        updates="${updates}${key}=${norm}"$'\n'
+      done
+      _config_write "$updates" ""
+      config_show ;;
+    unset)
+      if [ $# -eq 0 ]; then
+        echo "error: config unset takes one or more keys (keys: $CONFIG_KEYS)" >&2; exit 64
+      fi
+      local key
+      for key in "$@"; do
+        if ! _in_list "$key" "$CONFIG_KEYS"; then
+          echo "error: unknown setting '$key' (known: $CONFIG_KEYS)" >&2; exit 64
+        fi
+      done
+      _config_write "" "$*"
+      config_show ;;
+    reset)
+      rm -f "$AGY_PLUGIN_CONFIG_FILE"
+      config_show ;;
+    *)
+      echo "error: unknown config action '$action' (show | get | set | unset | reset | models | path)" >&2
+      exit 64 ;;
+  esac
+}
+
+# True when the agy-native args $2.. already carry flag $1.
+_args_have_flag() {
+  local flag="$1" a; shift
+  for a in "$@"; do
+    case "$a" in "$flag"|"$flag="*) return 0 ;; esac
+  done
+  return 1
+}
+
+# Fills DEFAULT_FLAGS with agy flags for the stored defaults. A default is
+# skipped when the call already passes that flag. $1 = agy path,
+# $2 = "mode" to include the mode default (images skip it: plan mode would
+# keep agy from saving the file), $3.. = the call's agy-native args.
+DEFAULT_FLAGS=()
+build_default_flags() {
+  local path="$1" with_mode="$2" value model rc
+  shift 2
+  DEFAULT_FLAGS=()
+  if value="$(config_get model)" && ! _args_have_flag --model "$@"; then
+    require_model_support "$path"
+    rc=0; model="$(resolve_model "$path" "$value")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      echo "error: the default model '$value' from $AGY_PLUGIN_CONFIG_FILE could not be used." >&2
+      echo "       pick another with \`/agy:setup --model <alias>\`, or pass --model for this call." >&2
+      exit "$rc"
+    fi
+    DEFAULT_FLAGS+=(--model "$model")
+  fi
+  if [ "$with_mode" = mode ] && value="$(config_get mode)" && ! _args_have_flag --mode "$@"; then
+    DEFAULT_FLAGS+=(--mode "$value")
+  fi
+  if value="$(config_get effort)" && ! _args_have_flag --effort "$@"; then
+    DEFAULT_FLAGS+=(--effort "$value")
+  fi
+  if [ "$(config_get sandbox || true)" = on ] && ! _args_have_flag --sandbox "$@"; then
+    DEFAULT_FLAGS+=(--sandbox)
+  fi
+  if value="$(config_get print-timeout)" && ! _args_have_flag --print-timeout "$@"; then
+    DEFAULT_FLAGS+=(--print-timeout "$value")
+  fi
+}
+
 cmd_ask() {
   local model_alias=""
   local model_flag_seen=0
@@ -331,14 +559,20 @@ cmd_ask() {
   fi
   local path
   path="$(require_ready)"
+  local model_args=()
   if [ "$model_flag_seen" -eq 1 ]; then
     require_model_support "$path"
     local model
     model="$(resolve_model "$path" "$model_alias")"
-    "$path" --model "$model" -p "$prompt" "$@"
+    model_args=(--model "$model")
+    # An explicit --model wins over the stored default.
+    build_default_flags "$path" mode --model "$@"
   else
-    "$path" -p "$prompt" "$@"
+    build_default_flags "$path" mode "$@"
   fi
+  # `${a[@]+...}`: bash 3.2 treats an empty array as unset under `set -u`.
+  "$path" ${model_args[@]+"${model_args[@]}"} \
+    ${DEFAULT_FLAGS[@]+"${DEFAULT_FLAGS[@]}"} -p "$prompt" "$@"
 }
 
 cmd_review() {
@@ -357,7 +591,8 @@ cmd_review() {
   fi
   local full
   full=$(printf '%s\n\nDiff:\n```diff\n%s\n```\n' "$focus" "$diff")
-  "$path" -p "$full"
+  build_default_flags "$path" mode
+  "$path" ${DEFAULT_FLAGS[@]+"${DEFAULT_FLAGS[@]}"} -p "$full"
 }
 
 cmd_image() {
@@ -419,8 +654,9 @@ IMAGE_PATH: <absolute filesystem path to the saved image>
 
 The IMAGE_PATH line is required — the calling wrapper parses it to locate the file."
 
+  build_default_flags "$agy_path" no-mode
   local response rc
-  response="$("$agy_path" -p "$prompt" 2>&1)" || rc=$?
+  response="$("$agy_path" ${DEFAULT_FLAGS[@]+"${DEFAULT_FLAGS[@]}"} -p "$prompt" 2>&1)" || rc=$?
   rc="${rc:-0}"
   printf '%s\n' "$response"
 
@@ -456,7 +692,11 @@ cmd_help() {
 /agy:* commands (Claude Code plugin for the Antigravity CLI)
 
 Slash commands
-  /agy:setup                            Verify agy install + auth. Offers install if missing.
+  /agy:setup [--model A] [--mode M] [--effort E] [--sandbox on|off]
+             [--timeout D] [--unset KEY] [--reset]
+                                        Verify agy install + auth (offers install if
+                                        missing) and set the plugin's default model,
+                                        mode, effort, sandbox and timeout.
   /agy:ask [--model A] <prompt>         One-shot prompt; returns agy's response verbatim.
   /agy:delegate [--background] [--model A] <task>
                                         Hand a task to the agy:runner subagent.
@@ -488,6 +728,16 @@ How --model works
 
   Requires agy 1.2.0 or newer.
 
+Defaults (set with /agy:setup)
+  Stored in the plugin's own file; agy's own settings are left alone. Every call
+  uses them unless it passes its own flag (--model before the prompt, or
+  agy-native --mode/--effort/--sandbox/--print-timeout after it). A default
+  model alias is resolved at call time like --model. /agy:image does not
+  apply the default mode.
+HELP
+  config_show
+  cat <<'HELP'
+
 Underlying CLI
   Run `agy --help` for agy's own flags and `agy models` for the models
   available to your account.
@@ -502,6 +752,7 @@ main() {
     ask)     shift;     cmd_ask "$@" ;;
     review)  shift;     cmd_review "$@" ;;
     image)   shift;     cmd_image "$@" ;;
+    config)  shift;     cmd_config "$@" ;;
     help|-h|--help|"")  cmd_help ;;
     *)                  echo "error: unknown subcommand '$1'" >&2; cmd_help >&2; exit 64 ;;
   esac

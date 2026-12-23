@@ -44,8 +44,10 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/agy-run.sh" ask [--model <alias>] "<prompt>"
   `flash-medium`, `flash`, `pro-low`, `pro`, `sonnet`, `opus`, `gpt-oss`.
   Any model name or id listed by `agy models` (e.g.
   `"Gemini 3.8 Flash (High)"`) is also accepted.
-- If no `--model` was given, leave model selection to whatever the user's
-  TUI is currently set to.
+- If no `--model` was given, omit it: the wrapper applies the defaults
+  stored with `/agy:setup` (model, mode, effort, sandbox, timeout), and
+  without those agy uses whatever its TUI is set to. Do not add flags to
+  imitate the defaults yourself.
 - Do not pass `--model` after the prompt as an agy-native flag. Use the
   wrapper's `--model` before the prompt, or omit it entirely.
 - If the wrapper reports that `agy` is missing or unauthenticated, return

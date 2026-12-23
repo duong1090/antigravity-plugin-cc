@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `/agy:setup` sets plugin-wide defaults for the model, agent mode
+  (`accept-edits`, `auto`, `plan`), reasoning effort, sandbox and print
+  timeout, from flags (`/agy:setup --model opus --mode plan --timeout 10m`)
+  or, with no flags, from a short dialog. `--unset <key>` and `--reset`
+  clear them. Values are validated before anything is written; a model is
+  checked against `agy models` and stored as typed, so an alias keeps
+  tracking the newest version.
+- `agy-run.sh config show|get|set|unset|reset|path` manages the defaults in
+  `${XDG_CONFIG_HOME:-~/.config}/agy-plugin-cc/config` (or
+  `$AGY_PLUGIN_CONFIG`). `ask`, `review` and `image` pass them to `agy` as
+  `--model`, `--mode`, `--effort`, `--sandbox` and `--print-timeout`,
+  unless the call passes its own flag. `image` skips the default mode.
+  agy's `settings.json` is not written.
+- `/agy:help` lists the current defaults.
+- Tests for the config subcommand and for how defaults combine with
+  per-call flags.
+
 ## [0.5.0] - 2026-11-06
 
 Model aliases no longer go stale when Google rotates model versions
