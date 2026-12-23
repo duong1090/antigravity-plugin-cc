@@ -24,6 +24,9 @@ The wrapper:
   alias against `agy models` and runs `agy --model <id> -p "<prompt>"`
   (the display name instead of the id when the list has no ids).
   The user's default model in agy's settings is not touched.
+- Applies the plugin defaults stored with `/agy:setup` (`model`, `mode`,
+  `effort`, `sandbox`, `print-timeout`) as agy flags, except where the
+  call passes its own `--model` or the matching agy-native flag.
 - Forwards any extra arguments **after** the prompt straight to `agy` — so
   `… ask "<prompt>" --sandbox` becomes `agy -p "<prompt>" --sandbox`.
 
@@ -43,6 +46,12 @@ Pass agy-native flags through after the prompt argument.
 `opus` (`claude-opus`), `gpt-oss` (`gpt-oss-120b`). Each alias picks the
 newest matching model from `agy models` at call time. Model names and ids
 from that list are also accepted verbatim (e.g. `"Gemini 3.8 Flash (High)"`).
+`sonnet` and `opus` prefer the Thinking or High variant on a version tie.
+
+Family aliases cover any Gemini/Claude family in the listing, including
+code-named ones like "Gemini Neon (High)": `<family>` picks the newest
+model of that family, preferring High; `<family>-<tier>` picks a tier
+(`low`, `medium`/`med`, `high`, `xhigh`, `thinking`).
 
 Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/agy-run.sh" help` for the
 authoritative list.

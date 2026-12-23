@@ -11,7 +11,8 @@ full usage, see the [repo-level README](../../README.md).
   Antigravity CLI).
 - `skills/antigravity-cli/` — internal runtime skill, used only inside the
   `agy:runner` subagent.
-- `scripts/agy-run.sh` — bash wrapper that locates `agy`, checks auth, and
+- `scripts/agy-run.sh` — bash wrapper that locates `agy`, checks auth,
+  applies the defaults stored by `/agy:setup` (`config` subcommand), and
   invokes `agy -p`.
 
 ## Why this layout

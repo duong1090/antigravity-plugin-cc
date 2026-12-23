@@ -77,6 +77,22 @@ Claude Opus 4.6 (Thinking)
 Claude Opus 5 (Thinking)
 EOF
 
+# Code-named Gemini families and Claude tiers, as agy 1.6 lists them.
+MODELS_CODENAMES="$WORK/models-codenames.txt"
+printf '%s\t%s\n' \
+  "gemini-4-neon-high" "Gemini Neon (High)" \
+  "gemini-4-neon-xhigh" "Gemini Neon (XHigh)" \
+  "gemini-4-neon-medium" "Gemini Neon (Medium)" \
+  "gemini-4-neon-low" "Gemini Neon (Low)" \
+  "gemini-4-carbon-medium" "Gemini Carbon (Medium)" \
+  "gemini-4-carbon-low" "Gemini Carbon (Low)" \
+  "gemini-pro-orchestrator" "Orchestrator (Carbon)" \
+  "claude-opus-5-5-low" "Claude Opus 5.5 (Low)" \
+  "claude-opus-5-5-medium" "Claude Opus 5.5 (Medium)" \
+  "claude-opus-5-5-high" "Claude Opus 5.5 (High)" \
+  "claude-sonnet-5-5-low" "Claude Sonnet 5.5 (Low)" \
+  "claude-sonnet-5-5-high" "Claude Sonnet 5.5 (High)" > "$MODELS_CODENAMES"
+
 PASS=0
 FAIL=0
 OUT=""
@@ -89,8 +105,10 @@ run_wrapper() {
   mkdir -p "$home/.gemini/antigravity-cli"
   printf '{\n  "model": "Gemini 3.8 Flash (Medium)"\n}\n' > "$home/.gemini/antigravity-cli/settings.json"
   [ -z "${SETUP_HOME:-}" ] || "$SETUP_HOME" "$home/.gemini/antigravity-cli"
+  [ -n "${KEEP_CONFIG:-}" ] || rm -f "$WORK/plugin-config"
   RC=0
   OUT="$(env HOME="$home" PATH="$WORK/bin:$PATH" ANTIGRAVITY_API_KEY=test \
+    AGY_PLUGIN_CONFIG="$WORK/plugin-config" \
     STUB_ARGS_FILE="$WORK/args" STUB_MODELS_FILE="${MODELS_FILE:-$MODELS_NAMES}" \
     STUB_VERSION="${AGY_VERSION:-agy 1.4.10}" STUB_MODELS_FAIL="${MODELS_FAIL:-}" \
     bash "$WRAPPER" "$@" 2>"$WORK/stderr")" || RC=$?
@@ -344,6 +362,194 @@ test_removes_backup_without_sentinel() {
 test_help_without_listing() {
   MODELS_FAIL=1 run_wrapper help
   exited 0 && stdout_has "flash" && stdout_has "agy models" && stdout_lacks "3.5 Flash"
+}
+
+# --- family aliases ---------------------------------------------------------
+
+test_opus_and_sonnet_prefer_high_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model opus hello
+  called_with_model "claude-opus-5-5-high" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model sonnet hello
+  called_with_model "claude-sonnet-5-5-high"
+}
+
+test_family_alias_prefers_high() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model NEON hello
+  called_with_model "gemini-4-neon-high"
+}
+
+test_family_alias_without_high_takes_a_listed_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model carbon hello
+  exited 0 && case "$(passed_args)" in *gemini-4-carbon-*) ;; *) false ;; esac
+}
+
+test_family_tier_aliases() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-xhigh hello
+  called_with_model "gemini-4-neon-xhigh" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-med hello
+  called_with_model "gemini-4-neon-medium" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model opus-low hello
+  called_with_model "claude-opus-5-5-low" || return 1
+  run_wrapper ask --model opus-thinking hello
+  called_with_model "Claude Opus 4.6 (Thinking)"
+}
+
+test_family_alias_with_unlisted_tier_is_rejected() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model carbon-high hello
+  exited 64 && not_called && stderr_has "carbon" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-turbo hello
+  exited 64 && not_called
+}
+
+test_vendor_word_is_not_a_family() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model gemini hello
+  exited 64 && not_called
+}
+
+test_old_gemini_aliases_fail_on_codename_listing() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model pro hello
+  exited 64 && not_called && stderr_has "neon"
+}
+
+test_help_lists_families() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper help
+  exited 0 && stdout_has "Family aliases" \
+    && stdout_has "neon (tiers: high, xhigh, medium, low)" \
+    && stdout_has "Gemini Neon (High)" \
+    && stdout_has "opus (tiers: low, medium, high)" \
+    && stdout_lacks "orchestrator (tiers"
+}
+
+test_config_accepts_family_alias() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model neon
+  exited 0 && stdout_has "neon  -> Gemini Neon (High)" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello
+  called_with --model gemini-4-neon-high -p hello
+}
+
+# --- plugin defaults (config / /agy:setup) --------------------------------
+
+# Runs the wrapper with the plugin config left from the previous call.
+run_kept() {
+  KEEP_CONFIG=1 run_wrapper "$@"
+}
+
+called_with() {
+  [ "$RC" -eq 0 ] || return 1
+  [ "$(passed_args)" = "$(printf '%s\n' "$@")" ]
+}
+
+test_config_show_when_empty() {
+  run_wrapper config show
+  exited 0 && stdout_has "model          (agy default)" && stdout_has "plugin-config"
+}
+
+test_config_set_and_get() {
+  run_wrapper config set model pro mode PLAN effort High sandbox true print-timeout 10m
+  exited 0 && stdout_has "pro  -> Gemini 3.1 Pro (High)" || return 1
+  run_kept config get mode
+  exited 0 && [ "$OUT" = plan ] || return 1
+  run_kept config get sandbox
+  exited 0 && [ "$OUT" = on ] || return 1
+  run_kept config get effort
+  exited 0 && [ "$OUT" = high ]
+}
+
+test_config_rejects_bad_values_and_writes_nothing() {
+  run_wrapper config set mode plan effort turbo
+  exited 64 && stderr_has "effort must be one of" && [ ! -e "$WORK/plugin-config" ] || return 1
+  run_wrapper config set mode yolo
+  exited 64 && stderr_has "mode must be one of" || return 1
+  run_wrapper config set print-timeout soon
+  exited 64 && stderr_has "duration" || return 1
+  run_wrapper config set colour blue
+  exited 64 && stderr_has "unknown setting" || return 1
+  run_wrapper config set mode
+  exited 64
+}
+
+test_config_rejects_unknown_model() {
+  run_wrapper config set model flsh
+  exited 64 && stderr_has "flsh" && [ ! -e "$WORK/plugin-config" ]
+}
+
+test_config_stores_alias_not_resolved_name() {
+  run_wrapper config set model flash
+  exited 0 || return 1
+  run_kept config get model
+  [ "$OUT" = flash ]
+}
+
+test_defaults_are_applied_to_ask() {
+  run_wrapper config set model flash mode plan effort high sandbox on print-timeout 5m
+  run_kept ask hello
+  called_with --model "Gemini 3.8 Flash (High)" --mode plan --effort high --sandbox --print-timeout 5m -p hello
+}
+
+test_explicit_model_beats_default() {
+  run_wrapper config set model flash effort low
+  run_kept ask --model opus hello
+  called_with --model "Claude Opus 4.6 (Thinking)" --effort low -p hello
+}
+
+test_native_flags_beat_defaults() {
+  run_wrapper config set mode plan effort high sandbox on print-timeout 5m
+  run_kept ask hello --mode auto --effort=low --sandbox=false --print-timeout 0
+  called_with -p hello --mode auto --effort=low --sandbox=false --print-timeout 0
+}
+
+test_native_model_flag_beats_default_model() {
+  run_wrapper config set model flash
+  run_kept ask hello --model x
+  called_with -p hello --model x
+}
+
+test_sandbox_off_passes_nothing() {
+  run_wrapper config set sandbox off
+  run_kept ask hello
+  called_with -p hello
+}
+
+test_unset_and_reset() {
+  run_wrapper config set mode plan effort high
+  run_kept config unset mode
+  exited 0 && stdout_has "mode           (agy default)" || return 1
+  run_kept ask hello
+  called_with --effort high -p hello || return 1
+  run_kept config reset
+  exited 0 && [ ! -e "$WORK/plugin-config" ] || return 1
+  run_kept ask hello
+  called_with -p hello
+}
+
+test_stale_default_model_fails_clearly() {
+  run_wrapper config set model pro
+  MODELS_FILE="$MODELS_IDS" run_kept ask hello
+  exited 64 && not_called && stderr_has "default model 'pro'" && stderr_has "/agy:setup"
+}
+
+test_default_model_respects_version_check() {
+  run_wrapper config set model flash
+  AGY_VERSION="1.1.9" run_kept ask hello
+  exited 1 && not_called && stderr_has "agy update"
+}
+
+test_image_skips_default_mode() {
+  run_wrapper config set mode plan effort low
+  run_kept image a cat
+  [ "$(head -n 3 "$WORK/args")" = "$(printf '%s\n' --effort low -p)" ]
+}
+
+test_help_shows_defaults() {
+  run_wrapper config set effort max
+  run_kept help
+  exited 0 && stdout_has "/agy:setup" && stdout_has "effort         max"
+}
+
+test_defaults_do_not_touch_agy_settings() {
+  run_wrapper config set model opus mode plan
+  run_kept ask hello
+  exited 0 && [ "$(cat "$WORK/home/.gemini/antigravity-cli/settings.json")" = "$(printf '{\n  "model": "Gemini 3.8 Flash (Medium)"\n}')" ]
 }
 
 for t in $(declare -F | awk '{print $3}' | grep '^test_'); do

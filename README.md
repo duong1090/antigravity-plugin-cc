@@ -11,8 +11,10 @@ just Bash and `agy`.
 
 ## What you get
 
-- **`/agy:setup`** — verify `agy` is installed and authenticated; can install
-  it for you if it is missing.
+- **`/agy:setup [--model <alias>] [--mode <mode>] [--effort <level>] [--sandbox on|off] [--timeout <duration>]`**
+  — verify `agy` is installed and authenticated (can install it for you if
+  it is missing) and set the plugin's default model, mode, reasoning effort,
+  sandbox and timeout. With no flags it asks.
 - **`/agy:ask [--model <alias>] <prompt>`** — one-shot prompt through `agy -p`;
   returns the raw response.
 - **`/agy:delegate [--background] [--model <alias>] <task>`** — hand a task
@@ -123,12 +125,60 @@ picked up without a plugin update. Any model name or id from `agy models`
 (e.g. `"Gemini 3.8 Flash (High)"`) is also accepted. Run `/agy:help` to see
 what each alias resolves to on your account. The model list depends on the
 account: if a family is missing (some accounts have no Gemini Pro model),
-its alias exits with an error and the list of models you can use.
+its alias exits with an error and the list of models you can use. On a
+version tie `sonnet` and `opus` pick the Thinking or High variant.
 
-If no `--model` is given, `agy` uses whatever the TUI is currently set to,
-stored in `~/.gemini/antigravity-cli/settings.json`. Project-local
+Family aliases cover the rest, including accounts where `agy models` lists
+Gemini under code names ("Gemini Neon (High)", "Gemini Carbon (Low)"), which
+the `flash`/`pro` aliases do not match. Use the family word, lowercase:
+
+```text
+/agy:ask --model neon "…"          # newest Gemini Neon, High tier
+/agy:ask --model carbon-low "…"    # Gemini Carbon (Low)
+/agy:ask --model opus-medium "…"   # Claude Opus, Medium tier
+```
+
+A bare family prefers High; `<family>-<tier>` takes `low`, `medium` (`med`),
+`high`, `xhigh` or `thinking`. `/agy:help` lists the families your account
+offers and their tiers.
+
+If no `--model` is given, the wrapper uses the default set with
+`/agy:setup` (see [Set defaults](#set-defaults)), and without one `agy`
+uses whatever the TUI is currently set to, stored in
+`~/.gemini/antigravity-cli/settings.json`. Project-local
 `AGENTS.md` and `GEMINI.md` files are read directly by `agy` and unaffected
 by this plugin.
+
+### Set defaults
+
+```text
+/agy:setup                                   # asks for model, mode, effort, sandbox
+/agy:setup --model opus --mode plan --effort high
+/agy:setup --sandbox on --timeout 10m
+/agy:setup --unset mode                      # back to agy's own default
+/agy:setup --reset                           # clear all plugin defaults
+```
+
+| Setting   | Values                                                         | agy flag          |
+|-----------|----------------------------------------------------------------|-------------------|
+| model     | any `--model` alias, or a name/id from `agy models`            | `--model`         |
+| mode      | `accept-edits`, `auto`, `plan`                                 | `--mode`          |
+| effort    | `none`, `low`, `medium`, `high`, `xhigh`, `max`                | `--effort`        |
+| sandbox   | `on`, `off`                                                    | `--sandbox`       |
+| timeout   | a duration (`90s`, `10m`, `1h30m`); `0` waits until done       | `--print-timeout` |
+
+Defaults apply to `/agy:ask`, `/agy:delegate`, `/agy:research`,
+`/agy:review` and `/agy:image` (which skips `mode`, since plan mode would
+keep agy from saving the image). A per-call flag wins: `--model` before the
+prompt, or an agy-native `--mode`/`--effort`/`--sandbox`/`--print-timeout`
+after it. A default model alias is resolved at call time like `--model`,
+so it keeps following new versions; if it stops resolving, calls fail with
+a hint to run `/agy:setup --model <alias>`.
+
+The values live in the plugin's own file,
+`${XDG_CONFIG_HOME:-~/.config}/agy-plugin-cc/config` (override the path
+with `AGY_PLUGIN_CONFIG`). `agy`'s `settings.json` is never written, so the
+TUI keeps its own settings. `/agy:help` shows the current defaults.
 
 ### Delegate a deep research investigation
 
@@ -180,7 +230,8 @@ expects them and they'll be picked up.
 
 The `--model <alias>` flag on `/agy:ask`, `/agy:delegate`, and `/agy:research`
 is passed to `agy`'s own `--model` flag for that call only, so the TUI's
-selected model stays as it is. This needs `agy` 1.2.0 or newer; run
+selected model stays as it is. Defaults from `/agy:setup` are passed the
+same way, as flags on each call. This needs `agy` 1.2.0 or newer; run
 `agy update` if the wrapper reports that your `agy` is too old.
 
 ## FAQ

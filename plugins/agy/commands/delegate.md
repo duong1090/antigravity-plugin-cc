@@ -18,13 +18,16 @@ $ARGUMENTS
 - If the request contains `--model <alias>`, forward it to the subagent so
   it can be appended to the wrapper call as `--model <alias>` (placed
   **before** the prompt argument). Strip it from the task text.
-- If no model is given, `agy` uses the default model selected in its TUI.
+- If no model is given, the wrapper uses the default set with `/agy:setup`,
+  or else the model selected in agy's TUI.
 
 Aliases for `<alias>`: `flash-low`, `flash-medium`, `flash`, `pro-low`,
 `pro`, `sonnet`, `opus`, `gpt-oss`. Each alias resolves at call time to the
 newest matching model listed by `agy models`. Any model name or id from that
-list (e.g. `"Gemini 3.8 Flash (High)"`) is also accepted. Run `/agy:help` for
-the current table.
+list (e.g. `"Gemini 3.8 Flash (High)"`) is also accepted. Family aliases also work for any family in that list: `<family>` picks its
+newest High model and `<family>-<tier>` a tier (`low`, `medium`, `high`,
+`xhigh`, `thinking`), e.g. `neon`, `carbon-low`, `opus-medium`. Run
+`/agy:help` for the current table.
 
 ## Response style
 
