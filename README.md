@@ -171,7 +171,12 @@ Defaults apply to `/agy:ask`, `/agy:delegate`, `/agy:research`,
 `/agy:review` and `/agy:image` (which skips `mode`, since plan mode would
 keep agy from saving the image). A per-call flag wins: `--model` before the
 prompt, or an agy-native `--mode`/`--effort`/`--sandbox`/`--print-timeout`
-after it. A default model alias is resolved at call time like `--model`,
+after it. On accounts where models come in effort tiers ("Gemini Neon
+(Medium)"), agy refuses an `--effort` that differs from the model's tier,
+so the effort picks the tier instead: `--model neon --effort medium` runs
+Gemini Neon (Medium), and an effort the model has no tier for is refused at
+setup. A per-call `--model` keeps the tier it names. A default model alias
+is resolved at call time like `--model`,
 so it keeps following new versions; if it stops resolving, calls fail with
 a hint to run `/agy:setup --model <alias>`.
 

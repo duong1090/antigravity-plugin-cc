@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-23
 
 ### Added
 - `/agy:setup` sets plugin-wide defaults for the model, agent mode
@@ -34,6 +34,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On a version tie `sonnet` and `opus` now prefer the High variant as well
   as Thinking, so on listings with Low/Medium/High tiers they no longer
   resolve to Low.
+
+### Fixed
+- A default effort no longer breaks calls on accounts where models come in
+  effort tiers. agy rejects `--model gemini-4-neon-high --effort medium`,
+  so when the default model has a tier, the effort (default, or a per-call
+  `--effort`) now selects the model at that tier (`gemini-4-neon-medium`)
+  instead of being sent as a conflicting flag. `config set` refuses a
+  model and effort with no such tier, and `config show` shows the tier in
+  use. The default effort is not added when a call passes its own
+  `--model`.
 
 ## [0.5.0] - 2026-11-06
 

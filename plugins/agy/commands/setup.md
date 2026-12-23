@@ -75,7 +75,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/agy-run.sh" config set model "opus" mode "pl
 ```
 
 The wrapper validates every value before writing any (a model is checked
-against `agy models`). If it exits non-zero, show its stderr and stop:
+against `agy models`, and a model with effort tiers must offer the chosen
+effort: with `neon`, effort `medium` means Gemini Neon (Medium)). If it exits non-zero, show its stderr and stop:
 nothing was changed. Otherwise show the table it prints as a code block.
 
 ### 2b. No arguments
