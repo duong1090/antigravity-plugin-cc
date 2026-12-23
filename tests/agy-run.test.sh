@@ -77,6 +77,22 @@ Claude Opus 4.6 (Thinking)
 Claude Opus 5 (Thinking)
 EOF
 
+# Code-named Gemini families and Claude tiers, as agy 1.6 lists them.
+MODELS_CODENAMES="$WORK/models-codenames.txt"
+printf '%s\t%s\n' \
+  "gemini-4-neon-high" "Gemini Neon (High)" \
+  "gemini-4-neon-xhigh" "Gemini Neon (XHigh)" \
+  "gemini-4-neon-medium" "Gemini Neon (Medium)" \
+  "gemini-4-neon-low" "Gemini Neon (Low)" \
+  "gemini-4-carbon-medium" "Gemini Carbon (Medium)" \
+  "gemini-4-carbon-low" "Gemini Carbon (Low)" \
+  "gemini-pro-orchestrator" "Orchestrator (Carbon)" \
+  "claude-opus-5-5-low" "Claude Opus 5.5 (Low)" \
+  "claude-opus-5-5-medium" "Claude Opus 5.5 (Medium)" \
+  "claude-opus-5-5-high" "Claude Opus 5.5 (High)" \
+  "claude-sonnet-5-5-low" "Claude Sonnet 5.5 (Low)" \
+  "claude-sonnet-5-5-high" "Claude Sonnet 5.5 (High)" > "$MODELS_CODENAMES"
+
 PASS=0
 FAIL=0
 OUT=""
@@ -346,6 +362,69 @@ test_removes_backup_without_sentinel() {
 test_help_without_listing() {
   MODELS_FAIL=1 run_wrapper help
   exited 0 && stdout_has "flash" && stdout_has "agy models" && stdout_lacks "3.5 Flash"
+}
+
+# --- family aliases ---------------------------------------------------------
+
+test_opus_and_sonnet_prefer_high_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model opus hello
+  called_with_model "claude-opus-5-5-high" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model sonnet hello
+  called_with_model "claude-sonnet-5-5-high"
+}
+
+test_family_alias_prefers_high() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model NEON hello
+  called_with_model "gemini-4-neon-high"
+}
+
+test_family_alias_without_high_takes_a_listed_tier() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model carbon hello
+  exited 0 && case "$(passed_args)" in *gemini-4-carbon-*) ;; *) false ;; esac
+}
+
+test_family_tier_aliases() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-xhigh hello
+  called_with_model "gemini-4-neon-xhigh" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-med hello
+  called_with_model "gemini-4-neon-medium" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model opus-low hello
+  called_with_model "claude-opus-5-5-low" || return 1
+  run_wrapper ask --model opus-thinking hello
+  called_with_model "Claude Opus 4.6 (Thinking)"
+}
+
+test_family_alias_with_unlisted_tier_is_rejected() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model carbon-high hello
+  exited 64 && not_called && stderr_has "carbon" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model neon-turbo hello
+  exited 64 && not_called
+}
+
+test_vendor_word_is_not_a_family() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model gemini hello
+  exited 64 && not_called
+}
+
+test_old_gemini_aliases_fail_on_codename_listing() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper ask --model pro hello
+  exited 64 && not_called && stderr_has "neon"
+}
+
+test_help_lists_families() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper help
+  exited 0 && stdout_has "Family aliases" \
+    && stdout_has "neon (tiers: high, xhigh, medium, low)" \
+    && stdout_has "Gemini Neon (High)" \
+    && stdout_has "opus (tiers: low, medium, high)" \
+    && stdout_lacks "orchestrator (tiers"
+}
+
+test_config_accepts_family_alias() {
+  MODELS_FILE="$MODELS_CODENAMES" run_wrapper config set model neon
+  exited 0 && stdout_has "neon  -> Gemini Neon (High)" || return 1
+  MODELS_FILE="$MODELS_CODENAMES" run_kept ask hello
+  called_with --model gemini-4-neon-high -p hello
 }
 
 # --- plugin defaults (config / /agy:setup) --------------------------------

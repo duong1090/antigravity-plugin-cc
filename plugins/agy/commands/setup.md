@@ -99,8 +99,9 @@ value or `default` to clear it:
 
 1. header `Model` — "Default model for /agy:* calls?" Options:
    `Keep current`, then three choices taken from the `config models`
-   output: prefer aliases that resolve to a model (not "not available"),
-   then model ids from the "Available models" list, mixing families
+   output: prefer aliases and family aliases that resolve to a model (not
+   "not available"), then model ids from the "Available models" list,
+   mixing families
    (e.g. one Claude, one Gemini). Show what each resolves to in its
    description. Never offer an alias marked "not available".
 2. header `Mode` — "Default agent mode?" Options:

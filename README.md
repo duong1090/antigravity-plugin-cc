@@ -125,7 +125,22 @@ picked up without a plugin update. Any model name or id from `agy models`
 (e.g. `"Gemini 3.8 Flash (High)"`) is also accepted. Run `/agy:help` to see
 what each alias resolves to on your account. The model list depends on the
 account: if a family is missing (some accounts have no Gemini Pro model),
-its alias exits with an error and the list of models you can use.
+its alias exits with an error and the list of models you can use. On a
+version tie `sonnet` and `opus` pick the Thinking or High variant.
+
+Family aliases cover the rest, including accounts where `agy models` lists
+Gemini under code names ("Gemini Neon (High)", "Gemini Carbon (Low)"), which
+the `flash`/`pro` aliases do not match. Use the family word, lowercase:
+
+```text
+/agy:ask --model neon "…"          # newest Gemini Neon, High tier
+/agy:ask --model carbon-low "…"    # Gemini Carbon (Low)
+/agy:ask --model opus-medium "…"   # Claude Opus, Medium tier
+```
+
+A bare family prefers High; `<family>-<tier>` takes `low`, `medium` (`med`),
+`high`, `xhigh` or `thinking`. `/agy:help` lists the families your account
+offers and their tiers.
 
 If no `--model` is given, the wrapper uses the default set with
 `/agy:setup` (see [Set defaults](#set-defaults)), and without one `agy`

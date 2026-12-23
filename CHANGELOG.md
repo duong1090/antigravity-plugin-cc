@@ -24,6 +24,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `/agy:help` lists the current defaults.
 - Tests for the config subcommand and for how defaults combine with
   per-call flags.
+- Family aliases: `<family>` or `<family>-<tier>` for any Gemini or Claude
+  family `agy models` lists, so accounts that list Gemini under code names
+  ("Gemini Neon (High)") can use `neon`, `carbon-low`, `helium-xhigh`, and
+  Claude tiers are reachable as `opus-medium`, `sonnet-low`. A bare family
+  prefers High. `/agy:help` lists the families and tiers on the account.
+
+### Changed
+- On a version tie `sonnet` and `opus` now prefer the High variant as well
+  as Thinking, so on listings with Low/Medium/High tiers they no longer
+  resolve to Low.
 
 ## [0.5.0] - 2026-11-06
 

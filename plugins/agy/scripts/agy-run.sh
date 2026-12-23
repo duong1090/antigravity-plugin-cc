@@ -80,18 +80,18 @@ require_ready() {
   echo "$path"
 }
 
-# Each row: comma-separated aliases | ERE matched against the lowercased
-# display name from `agy models` | ERE that wins a version tie (may be
-# empty) | description shown when no listing is available. Aliases pick the
+# Each row, fields split by `;`: comma-separated aliases; ERE matched against the lowercased
+# display name from `agy models`; ERE that wins a version tie (may be
+# empty); description shown when no listing is available. Aliases pick the
 # newest version in their family.
-MODEL_ALIASES='flash-low|^gemini [0-9.]+ flash [(]low[)]$||newest Gemini Flash (Low)
-flash-medium,flash-med|^gemini [0-9.]+ flash [(]medium[)]$||newest Gemini Flash (Medium)
-flash,flash-high|^gemini [0-9.]+ flash [(]high[)]$||newest Gemini Flash (High)
-pro-low|^gemini [0-9.]+ pro [(]low[)]$||newest Gemini Pro (Low)
-pro,pro-high|^gemini [0-9.]+ pro [(]high[)]$||newest Gemini Pro (High)
-sonnet,claude-sonnet|^claude sonnet [0-9.]+( [(].*[)])?$|[(]thinking[)]$|newest Claude Sonnet
-opus,claude-opus|^claude opus [0-9.]+( [(].*[)])?$|[(]thinking[)]$|newest Claude Opus
-gpt-oss,gpt-oss-120b|^gpt-oss 120b( [(].*[)])?$|[(]medium[)]$|GPT-OSS 120B'
+MODEL_ALIASES='flash-low;^gemini [0-9.]+ flash [(]low[)]$;;newest Gemini Flash (Low)
+flash-medium,flash-med;^gemini [0-9.]+ flash [(]medium[)]$;;newest Gemini Flash (Medium)
+flash,flash-high;^gemini [0-9.]+ flash [(]high[)]$;;newest Gemini Flash (High)
+pro-low;^gemini [0-9.]+ pro [(]low[)]$;;newest Gemini Pro (Low)
+pro,pro-high;^gemini [0-9.]+ pro [(]high[)]$;;newest Gemini Pro (High)
+sonnet,claude-sonnet;^claude sonnet [0-9.]+( [(].*[)])?$;[(](thinking|high)[)]$;newest Claude Sonnet
+opus,claude-opus;^claude opus [0-9.]+( [(].*[)])?$;[(](thinking|high)[)]$;newest Claude Opus
+gpt-oss,gpt-oss-120b;^gpt-oss 120b( [(].*[)])?$;[(]medium[)]$;GPT-OSS 120B'
 
 # Older agy builds lack --model, ignore it in -p runs, or hang in
 # `agy models` on an open stdin.
@@ -181,16 +181,74 @@ _model_arg() {
   fi
 }
 
-# Prints "pattern|prefer|description" for alias $1 (already lowercased).
+# Prints "pattern;prefer;description" for alias $1 (already lowercased).
 _alias_row() {
   local want="$1" aliases pattern prefer description
   case "$want" in ""|*,*) return 1 ;; esac
-  while IFS='|' read -r aliases pattern prefer description; do
+  while IFS=';' read -r aliases pattern prefer description; do
     case ",$aliases," in
-      *",$want,"*) printf '%s|%s|%s' "$pattern" "$prefer" "$description"; return 0 ;;
+      *",$want,"*) printf '%s;%s;%s' "$pattern" "$prefer" "$description"; return 0 ;;
     esac
   done <<<"$MODEL_ALIASES"
   return 1
+}
+
+# Tiers a family alias may name: `<family>-<tier>`.
+FAMILY_TIERS="low medium high xhigh thinking"
+
+_in_list() {
+  case " $2 " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# Prints "pattern;prefer;description" for a family alias $1 (lowercased):
+# `<family>` or `<family>-<tier>`, where family is the word after
+# "Gemini"/"Claude" in `agy models` (neon, carbon, opus, flash...). A bare
+# family prefers the High tier, like `flash`. Covers names with or without
+# a version number, e.g. "Gemini Neon (High)" or "Claude Opus 5.5 (Low)".
+_family_row() {
+  local want="$1" family tier=""
+  printf '%s' "$want" | grep -Eq '^[a-z][a-z0-9]*(-[a-z]+)?$' || return 1
+  family="${want%%-*}"
+  if [ "$family" != "$want" ]; then
+    tier="${want#*-}"
+    [ "$tier" = med ] && tier=medium
+    _in_list "$tier" "$FAMILY_TIERS" || return 1
+  fi
+  case "$family" in gemini|claude) return 1 ;; esac
+  local base="^(gemini|claude) ([0-9.]+ )?${family}( [0-9.]+)?"
+  if [ -n "$tier" ]; then
+    printf '%s;%s;%s' "${base} [(]${tier}[)]$" "" "newest model of family '$family', tier $tier"
+  else
+    printf '%s;%s;%s' "${base}( [(][^)]*[)])?$" "[(](high|thinking)[)]$" "newest model of family '$family'"
+  fi
+}
+
+# Table alias first, then family alias.
+_any_alias_row() {
+  _alias_row "$1" || _family_row "$1"
+}
+
+# Prints "family<TAB>tier, tier..." for each Gemini/Claude family in the
+# list_models output $1, in listing order.
+_model_families() {
+  printf '%s\n' "$1" | awk -F '\t' '
+    NF >= 2 {
+      name = tolower($2)
+      if (name !~ /^(gemini|claude) /) next
+      n = split(name, w, " ")
+      fam = ""; tier = ""
+      for (i = 2; i <= n; i++) {
+        if (w[i] ~ /^[0-9.]+$/) continue
+        if (w[i] ~ /^[(]/) { tier = w[i]; gsub(/[()]/, "", tier); break }
+        if (fam == "" && w[i] ~ /^[a-z][a-z0-9]*$/) fam = w[i]
+      }
+      if (fam == "") next
+      if (!(fam in seen)) { seen[fam] = 1; order[++count] = fam; tiers[fam] = "" }
+      if (tier != "" && index(", " tiers[fam] ", ", ", " tier ", ") == 0)
+        tiers[fam] = tiers[fam] (tiers[fam] == "" ? "" : ", ") tier
+    }
+    END { for (i = 1; i <= count; i++) print order[i] "\t" tiers[order[i]] }'
 }
 
 # $1 = output fd, $2 = list_models output (may be empty).
@@ -203,7 +261,7 @@ print_model_table() {
       echo "Aliases (case-insensitive). \`agy models\` could not be read, so they are shown unresolved:"
     fi
     local aliases pattern prefer description match target
-    while IFS='|' read -r aliases pattern prefer description; do
+    while IFS=';' read -r aliases pattern prefer description; do
       target="$description"
       if [ -n "$models" ]; then
         match="$(_newest_match "$models" "$pattern" "$prefer")"
@@ -216,6 +274,22 @@ print_model_table() {
       printf '  %-28s  -> %s\n' "$(printf '%s' "$aliases" | sed 's/,/, /g')" "$target"
     done <<<"$MODEL_ALIASES"
     if [ -n "$models" ]; then
+      local families fam tiers row
+      families="$(_model_families "$models")"
+      if [ -n "$families" ]; then
+        echo
+        echo "Family aliases: <family> (prefers High) or <family>-<tier>:"
+        while IFS="$TAB" read -r fam tiers; do
+          [ -n "$fam" ] || continue
+          target=""
+          if row="$(_family_row "$fam")"; then
+            IFS=';' read -r pattern prefer description <<<"$row"
+            match="$(_newest_match "$models" "$pattern" "$prefer")"
+            [ -z "$match" ] || target="$(_model_name "$match")"
+          fi
+          printf '  %-44s  -> %s\n' "$fam${tiers:+ (tiers: $tiers)}" "${target:-?}"
+        done <<<"$families"
+      fi
       echo
       echo "Available models (names and ids are accepted verbatim, case-insensitive):"
       printf '%s\n' "$models" | awk -F '\t' '{ if ($1 != "") printf "  %-32s  %s\n", $2, $1; else printf "  %s\n", $2 }'
@@ -250,7 +324,7 @@ model_value_error() {
 resolve_model() {
   local path="$1" input="$2"
   local lc; lc="$(printf '%s' "$input" | tr '[:upper:]' '[:lower:]')"
-  local row=""; row="$(_alias_row "$lc" || true)"
+  local row=""; row="$(_any_alias_row "$lc" || true)"
   local models
   if ! models="$(list_models "$path")" || [ -z "$models" ]; then
     if [ -n "$row" ]; then
@@ -265,7 +339,7 @@ resolve_model() {
   local match pattern prefer description
   match="$(_exact_match "$models" "$input")"
   if [ -z "$match" ] && [ -n "$row" ]; then
-    IFS='|' read -r pattern prefer description <<<"$row"
+    IFS=';' read -r pattern prefer description <<<"$row"
     match="$(_newest_match "$models" "$pattern" "$prefer")"
     [ -n "$match" ] || echo "error: alias '$input' has no matching model in \`agy models\` (expected: $description)" >&2
   elif [ -z "$match" ]; then
@@ -309,11 +383,6 @@ restore_orphaned_backup() {
 CONFIG_KEYS="model mode effort sandbox print-timeout"
 AGY_MODES="accept-edits auto plan"
 AGY_EFFORTS="none low medium high xhigh max"
-
-_in_list() {
-  case " $2 " in *" $1 "*) return 0 ;; esac
-  return 1
-}
 
 # Prints the stored value of key $1; returns 1 when unset.
 config_get() {
@@ -409,8 +478,8 @@ config_show() {
         if [ -n "$models" ]; then
           match="$(_exact_match "$models" "$value")"
           lc="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')"
-          if [ -z "$match" ] && row="$(_alias_row "$lc")"; then
-            IFS='|' read -r pattern prefer description <<<"$row"
+          if [ -z "$match" ] && row="$(_any_alias_row "$lc")"; then
+            IFS=';' read -r pattern prefer description <<<"$row"
             match="$(_newest_match "$models" "$pattern" "$prefer")"
           fi
           if [ -n "$match" ]; then
@@ -721,6 +790,9 @@ How --model works
   the alias to the newest matching version, and passes it to agy as
   `--model <id>` (or the display name when the list has no ids) for that
   call only. The default model you picked in the agy TUI is left untouched.
+
+  Family aliases match any Gemini/Claude family in the listing, including
+  code names: `neon` = newest Gemini Neon (High), `carbon-low`, `opus-medium`.
 
   Names or ids that `agy models` does not list fail with exit 64, and so do
   aliases whose model family your account does not offer. When Google

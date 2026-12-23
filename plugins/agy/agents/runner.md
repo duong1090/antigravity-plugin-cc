@@ -43,7 +43,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/agy-run.sh" ask [--model <alias>] "<prompt>"
   model id to `agy --model` for that call only. Supported aliases: `flash-low`,
   `flash-medium`, `flash`, `pro-low`, `pro`, `sonnet`, `opus`, `gpt-oss`.
   Any model name or id listed by `agy models` (e.g.
-  `"Gemini 3.8 Flash (High)"`) is also accepted.
+  `"Gemini 3.8 Flash (High)"`) is also accepted, and so are family aliases
+  such as `neon`, `carbon-low` or `opus-medium` (`<family>[-<tier>]`).
 - If no `--model` was given, omit it: the wrapper applies the defaults
   stored with `/agy:setup` (model, mode, effort, sandbox, timeout), and
   without those agy uses whatever its TUI is set to. Do not add flags to

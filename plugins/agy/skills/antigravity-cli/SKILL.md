@@ -46,6 +46,12 @@ Pass agy-native flags through after the prompt argument.
 `opus` (`claude-opus`), `gpt-oss` (`gpt-oss-120b`). Each alias picks the
 newest matching model from `agy models` at call time. Model names and ids
 from that list are also accepted verbatim (e.g. `"Gemini 3.8 Flash (High)"`).
+`sonnet` and `opus` prefer the Thinking or High variant on a version tie.
+
+Family aliases cover any Gemini/Claude family in the listing, including
+code-named ones like "Gemini Neon (High)": `<family>` picks the newest
+model of that family, preferring High; `<family>-<tier>` picks a tier
+(`low`, `medium`/`med`, `high`, `xhigh`, `thinking`).
 
 Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/agy-run.sh" help` for the
 authoritative list.
